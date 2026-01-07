@@ -1,0 +1,156 @@
+#!/bin/bash
+# ez_runtime/ez
+# Simple Ez interpreter
+# Author: You
+# Supports modules: Keys, Musical, Audio
+
+# -------------------------------
+# Core Ez variables
+# -------------------------------
+declare -A ez_vars
+
+# -------------------------------
+# Module loader
+# -------------------------------
+MODULES_DIR="$HOME/ez_runtime/modules"
+declare -A LOADED_MODULES
+
+function Load() {
+    local module="$1"
+    local module_path="$MODULES_DIR/$module/$module"
+    
+    if [[ ! -f "$module_path" ]]; then
+        echo "Module '$module' not found. Install using: eze $module"
+        return 1
+    fi
+
+    if [[ "${LOADED_MODULES[$module]}" == "1" ]]; then
+        echo "Module '$module' already loaded."
+        return 0
+    fi
+
+    # Source the module
+    source "$module_path"
+
+    LOADED_MODULES["$module"]=1
+    echo "Module '$module' loaded!"
+}
+
+# -------------------------------
+# Print function
+# -------------------------------
+function Print() {
+    local text="$1"
+    # Replace :var: with value from ez_vars
+    while [[ "$text" =~ :([a-zA-Z_][a-zA-Z0-9_]*)[:] ]]; do
+        var="${BASH_REMATCH[1]}"
+        val="${ez_vars[$var]}"
+        text="${text//:$var:/$val}"
+    done
+    echo "$text"
+}
+
+# -------------------------------
+# Input function
+# -------------------------------
+function Input() {
+    local prompt="$1"
+    local varname="$2"
+
+    if [[ -z "$varname" ]]; then
+        read -p "$prompt: " input_val
+        echo "$input_val"
+    else
+        read -p "$prompt: " input_val
+        ez_vars["$varname"]="$input_val"
+    fi
+}
+
+# -------------------------------
+# Set variable
+# -------------------------------
+function set() {
+    local varname="$1"
+    local value="$2"
+    ez_vars["$varname"]="$value"
+}
+
+# -------------------------------
+# Change / upd variable
+# -------------------------------
+function change() {
+    local varname="$1"
+    local expr="$2"
+
+    old="${ez_vars[$varname]:-0}"
+    # Use Bash arithmetic
+    new=$(( old $expr ))
+    ez_vars["$varname"]="$new"
+}
+
+upd() { change "$@"; }
+
+# -------------------------------
+# Run .ez file
+# -------------------------------
+function run_file() {
+    local file="$1"
+
+    if [[ ! -f "$file" ]]; then
+        echo "File '$file' not found!"
+        exit 1
+    fi
+
+    while IFS= read -r line; do
+        # Trim whitespace
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+
+        # Skip empty lines or comments
+        [[ -z "$line" || "$line" == \#* ]] && continue
+
+        # Detect Print
+        if [[ "$line" =~ ^Print\(\"(.*)\"\)$ ]]; then
+            Print "${BASH_REMATCH[1]}"
+            continue
+        fi
+
+        # Detect Input
+        if [[ "$line" =~ ^Input\(\"(.*)\"[[:space:]]*:=?[[:space:]]*([a-zA-Z_][a-zA-Z0-9_]*)\)$ ]]; then
+            Input "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+            continue
+        fi
+
+        # Detect Load
+        if [[ "$line" =~ ^Load[[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)$ ]]; then
+            Load "${BASH_REMATCH[1]}"
+            continue
+        fi
+
+        # Detect set
+        if [[ "$line" =~ ^set\(([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*\(([0-9]+)\)\)$ ]]; then
+            set "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+            continue
+        fi
+
+        # Detect change / upd
+        if [[ "$line" =~ ^(change|upd)\(([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*\((.*)\)\)$ ]]; then
+            change "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+            continue
+        fi
+
+        echo "Unknown command: $line"
+    done < "$file"
+}
+
+# -------------------------------
+# Main
+# -------------------------------
+if [[ "$1" == "" ]]; then
+    echo "Ez Interpreter"
+    echo "Usage: ez <file.ez>"
+    exit 0
+fi
+
+FILE="$1"
+run_file "$FILE"
